@@ -16,10 +16,12 @@ Window
   minimumWidth: 213
   minimumHeight: 120
   visible: true
-  color: "#000000"
+  color: hdrVideoWindowActive ? "transparent" : "#000000"
 
   // Properties previously from KonvergoWindow
   property bool webDesktopMode: true
+  // Set by PlayerComponent while mpv renders HDR video into a separate window behind this one
+  property bool hdrVideoWindowActive: false
   property bool showDebugLayer: false
   property string debugInfo: ""
   property string videoInfo: ""
@@ -208,6 +210,7 @@ Window
     id: video
     objectName: "video"
     enabled: true
+    visible: !mainWindow.hdrVideoWindowActive
 
     width: mainWindow.contentItem.width
     height: mainWindow.contentItem.height

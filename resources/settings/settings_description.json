@@ -351,6 +351,13 @@
         "default": false
       },
       {
+        "value": "hdr_passthrough",
+        "display_name": "HDR Passthrough",
+        "help": "Play video in native HDR on an HDR monitor. Requires HDR to be turned on in Windows display settings before playback starts, otherwise HDR video is tone-mapped to SDR. When active, video is rendered by mpv in a separate Direct3D 11 window behind the application window. Changing this setting requires restarting the application.",
+        "default": false,
+        "platforms": [ "windows" ]
+      },
+      {
         "value": "force_transcode_hi10p",
         "display_name": "Force Transcode Hi10P",
         "default": false

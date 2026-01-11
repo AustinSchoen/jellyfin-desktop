@@ -7,6 +7,12 @@
 #include <QDebug>
 #include <math.h>
 
+#ifdef Q_OS_WIN
+#include <dxgi1_6.h>
+#include <wrl/client.h>
+#pragma comment(lib, "dxgi.lib")
+#endif
+
 #ifdef Q_OS_MAC
 #include "osx/DisplayManagerOSX.h"
 #elif defined(TARGET_RPI)
@@ -449,5 +455,49 @@ void DisplayComponent::componentPostInitialize()
 #ifdef TARGET_RPI
   if (m_displayManager)
     InputComponent::Get().registerHostCommand("recreateRpiUI", m_displayManager, "resetRendering");
+#endif
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+bool DisplayComponent::isDisplayHdrEnabled()
+{
+#ifdef Q_OS_WIN
+  // Use DXGI to check if the display showing our window is in HDR mode
+  Microsoft::WRL::ComPtr<IDXGIFactory1> dxgiFactory;
+  if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&dxgiFactory))))
+    return false;
+
+  HMONITOR monitor = nullptr;
+  if (m_applicationWindow)
+    monitor = MonitorFromWindow(reinterpret_cast<HWND>(m_applicationWindow->winId()), MONITOR_DEFAULTTONEAREST);
+
+  // The output may be attached to any adapter (e.g. hybrid GPU laptops)
+  Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
+  for (UINT adapterIndex = 0; dxgiFactory->EnumAdapters1(adapterIndex, &adapter) != DXGI_ERROR_NOT_FOUND; adapterIndex++)
+  {
+    Microsoft::WRL::ComPtr<IDXGIOutput> output;
+    for (UINT outputIndex = 0; adapter->EnumOutputs(outputIndex, &output) != DXGI_ERROR_NOT_FOUND; outputIndex++)
+    {
+      Microsoft::WRL::ComPtr<IDXGIOutput6> output6;
+      DXGI_OUTPUT_DESC1 desc;
+      if (SUCCEEDED(output.As(&output6)) && SUCCEEDED(output6->GetDesc1(&desc)))
+      {
+        // ColorSpace will be DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 for HDR10
+        if (!monitor || desc.Monitor == monitor)
+        {
+          if (desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)
+            return true;
+          if (monitor)
+            return false;
+        }
+      }
+      output.Reset();
+    }
+    adapter.Reset();
+  }
+  return false;
+#else
+  // HDR detection not implemented for this platform
+  return false;
 #endif
 }

@@ -78,6 +78,18 @@ void detectOpenGLEarly()
 {
 }
 
+///////////////////////////////////////////////////////////////////////////////////////////////////
+void configureHdrSurfaceFormat()
+{
+  // HDR video is rendered by mpv into a separate window behind the main window (see
+  // HdrVideoWindow), so the main window needs an alpha channel to become transparent
+  // during playback. Only do it when the user opted in.
+  // This needs to be done before we create the QGuiApplication
+  QSurfaceFormat format = QSurfaceFormat::defaultFormat();
+  format.setAlphaBufferSize(8);
+  QSurfaceFormat::setDefaultFormat(format);
+}
+
 /////////////////////////////////////////////////////////////////////////////////////////
 void detectOpenGLLate()
 {

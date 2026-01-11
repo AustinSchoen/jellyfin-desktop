@@ -419,6 +419,12 @@ int main(int argc, char *argv[])
     }
 #endif
 
+#ifdef Q_OS_WIN
+    // Must happen after the active profile is known and before QApplication is created
+    if (SettingsComponent::readPreinitValue(SETTINGS_SECTION_VIDEO, "hdr_passthrough").toBool())
+      configureHdrSurfaceFormat();
+#endif
+
     QStringList chromiumFlags;
 #ifdef Q_OS_LINUX
     // Disable QtWebEngine's automatic MPRIS registration - we handle it ourselves

@@ -18,6 +18,7 @@
 
 class MpvController;
 class AlbumArtProvider;
+class HdrVideoWindow;
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 class PlayerComponent : public ComponentBase
@@ -138,7 +139,11 @@ public:
 
   virtual void setWindow(QQuickWindow* window);
 
-  QString videoInformation() const;
+  Q_INVOKABLE QString videoInformation() const;
+  Q_INVOKABLE bool isVideoPlaying() const;
+  Q_INVOKABLE bool isHdrActive() const;
+  Q_INVOKABLE void toggleMpvStatsOverlay();
+  Q_INVOKABLE bool isMpvStatsOverlayActive() const;
 
   static QStringList AudioCodecsAll() { return { "ac3", "dts", "eac3", "dts-hd", "truehd" }; };
   static QStringList AudioCodecsSPDIF() { return { "ac3", "dts" }; };
@@ -278,6 +283,18 @@ private:
   QVariantList m_queuedItems;
 
   AlbumArtProvider* m_albumArtProvider;
+
+#ifdef Q_OS_WIN
+  // Windows HDR output: mpv renders into its own D3D11 window behind the main window
+  void setHdrVideoWindowActive(bool active);
+  HdrVideoWindow* m_hdrVideoWindow = nullptr;
+  bool m_useHdrVideoWindow = false;
+#endif
+  bool m_mpvStatsOverlayActive;
+  QTimer* m_mpvStatsTimer;
+
+private slots:
+  void refreshMpvStatsOverlay();
 };
 
 #endif // PLAYERCOMPONENT_H

@@ -872,6 +872,51 @@
         };
         categories.push(audioCategory);
 
+        // Get native mpv video information including HDR details
+        // Add to video category so jellyfin-web will display it
+        try {
+            const nativeInfo = window.api.player.videoInformation();
+            if (nativeInfo) {
+                // Parse the native info string
+                const lines = nativeInfo.split('\n');
+                let currentSection = '';
+
+                for (const line of lines) {
+                    const trimmed = line.trim();
+                    if (!trimmed) continue;
+
+                    // Check for section headers
+                    if (trimmed.endsWith(':') && !trimmed.includes(': ')) {
+                        currentSection = trimmed.replace(':', '');
+                        continue;
+                    }
+
+                    // Add HDR/Color and Renderer sections to video category
+                    if (currentSection === 'HDR/Color' || currentSection === 'Renderer') {
+                        const colonIdx = trimmed.indexOf(': ');
+                        if (colonIdx > 0) {
+                            const label = trimmed.substring(0, colonIdx);
+                            const value = trimmed.substring(colonIdx + 2);
+
+                            // Highlight HDR-related values with markers
+                            const isHdrActive = value.includes('bt.2020') ||
+                                               value.includes('pq') ||
+                                               value.includes('hlg') ||
+                                               value.includes('HDR') ||
+                                               (label === 'HDR Passthrough' && value === 'enabled');
+
+                            videoCategory.stats.push({
+                                label: (currentSection === 'HDR/Color' ? '[HDR] ' : '[GPU] ') + label,
+                                value: isHdrActive ? '>> ' + value + ' <<' : value
+                            });
+                        }
+                    }
+                }
+            }
+        } catch (e) {
+            console.error('Failed to get native video information:', e);
+        }
+
         return Promise.resolve({
             categories: categories
         });
