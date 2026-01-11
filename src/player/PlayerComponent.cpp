@@ -6,6 +6,7 @@
 #include <QGuiApplication>
 #include <QDebug>
 #include "display/DisplayComponent.h"
+#include "ui/WindowManager.h"
 #include "settings/SettingsComponent.h"
 #include "system/SystemComponent.h"
 #include "utils/Utils.h"
@@ -50,8 +51,13 @@ PlayerComponent::PlayerComponent(QObject* parent)
   m_restoreDisplayTimer(this), m_reloadAudioTimer(this),
   m_streamSwitchImminent(false), m_doAc3Transcoding(false),
   m_videoRectangle(-1, 0, 0, 0),
-  m_albumArtProvider(new AlbumArtProvider(this))
+  m_albumArtProvider(new AlbumArtProvider(this)),
+  m_mpvStatsOverlayActive(false),
+  m_mpvStatsTimer(new QTimer(this))
 {
+  m_mpvStatsTimer->setInterval(1000);  // Refresh every second
+  connect(m_mpvStatsTimer, &QTimer::timeout, this, &PlayerComponent::refreshMpvStatsOverlay);
+
   qmlRegisterType<MpvVideoItem>("Konvergo", 1, 0, "MpvVideo"); // deprecated name
   qmlRegisterType<MpvVideoItem>("Konvergo", 1, 0, "KonvergoVideo");
   qmlRegisterType<MpvVideoItem>("Konvergo", 1, 0, "MpvVideoItem");
@@ -69,6 +75,7 @@ PlayerComponent::PlayerComponent(QObject* parent)
 void PlayerComponent::componentPostInitialize()
 {
   InputComponent::Get().registerHostCommand("player", this, "userCommand");
+  InputComponent::Get().registerHostCommand("toggleMpvStats", this, "toggleMpvStatsOverlay");
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1441,6 +1448,20 @@ void PlayerComponent::setVideoConfiguration()
   QVariant deinterlace = SettingsComponent::Get().value(SETTINGS_SECTION_VIDEO, "deinterlace");
   m_mpv->setProperty( "deinterlace", deinterlace.toBool() ? "yes" : "no");
 
+#ifdef Q_OS_WIN
+  // HDR passthrough configuration for Windows
+  // target-colorspace-hint tells Windows to enable HDR mode when playing HDR content
+  QVariant hdrPassthrough = SettingsComponent::Get().value(SETTINGS_SECTION_VIDEO, "hdr_passthrough");
+  if (hdrPassthrough.toBool())
+  {
+    m_mpv->setProperty("target-colorspace-hint", "yes");
+    m_mpv->setProperty("target-prim", "auto");
+    m_mpv->setProperty("target-trc", "auto");
+    m_mpv->setProperty("hdr-compute-peak", "auto");
+    qInfo() << "HDR passthrough enabled";
+  }
+#endif
+
 #ifndef TARGET_RPI
   double displayFps = DisplayComponent::Get().currentRefreshRate();
   m_mpv->setProperty( "display-fps-override", displayFps);
@@ -1562,6 +1583,27 @@ QString PlayerComponent::videoInformation() const
   info << "Hardware Decoding: " << MPV_PROPERTY("hwdec-current")
                                 << " (" << MPV_PROPERTY("hwdec-interop") << ")\n";
   info << "\n";
+  info << "HDR/Color:\n";
+  info << "Primaries: " << MPV_PROPERTY("video-params/primaries")
+                        << " -> " << MPV_PROPERTY("video-out-params/primaries") << "\n";
+  info << "Transfer: " << MPV_PROPERTY("video-params/gamma")
+                       << " -> " << MPV_PROPERTY("video-out-params/gamma") << "\n";
+  info << "Color Matrix: " << MPV_PROPERTY("video-params/colormatrix") << "\n";
+  info << "Color Range: " << MPV_PROPERTY("video-params/colorlevels") << "\n";
+  QString sigPeak = MPV_PROPERTY("video-params/sig-peak");
+  if (!sigPeak.isEmpty() && sigPeak != "-")
+    info << "Signal Peak: " << sigPeak << " (HDR)\n";
+  QString hdrHint = MPV_PROPERTY("target-colorspace-hint");
+  info << "HDR Passthrough: " << (hdrHint == "yes" ? "enabled" : "disabled") << "\n";
+  info << "Target Primaries: " << MPV_PROPERTY("target-prim") << "\n";
+  info << "Target Transfer: " << MPV_PROPERTY("target-trc") << "\n";
+  info << "\n";
+  info << "Renderer:\n";
+  info << "Video Output: " << MPV_PROPERTY("current-vo") << "\n";
+  info << "GPU API: " << MPV_PROPERTY("gpu-api") << "\n";
+  info << "GPU Context: " << MPV_PROPERTY("gpu-context") << "\n";
+  info << "OpenGL Version: " << MPV_PROPERTY("opengl-version") << "\n";
+  info << "\n";
   info << "Audio:\n";
   info << "Codec: " << MPV_PROPERTY("audio-codec") << "\n";
   info << "Bitrate: " << MPV_PROPERTY("audio-bitrate") << "\n";
@@ -1610,6 +1652,174 @@ QString PlayerComponent::videoInformation() const
 
   info.flush();
   return infoStr;
+}
+
+///////////////////////////////////////////////////////////////////////////////////////////////////
+bool PlayerComponent::isVideoPlaying() const
+{
+  if (!m_mpv)
+    return false;
+
+  // Check if mpv is idle (no video loaded)
+  if (m_mpv->getProperty("idle-active").toBool())
+    return false;
+
+  // Check if there's an active video track
+  QString videoCodec = m_mpv->getProperty("video-codec").toString();
+  return !videoCodec.isEmpty();
+}
+
+///////////////////////////////////////////////////////////////////////////////////////////////////
+bool PlayerComponent::isHdrActive() const
+{
+  if (!m_mpv)
+    return false;
+
+  // Check if HDR passthrough is enabled
+  QString hdrHint = m_mpv->getProperty("target-colorspace-hint").toString();
+  if (hdrHint != "yes")
+    return false;
+
+  // Check if output transfer function is HDR (PQ or HLG)
+  QString outputGamma = m_mpv->getProperty("video-out-params/gamma").toString();
+  return (outputGamma == "pq" || outputGamma == "hlg");
+}
+
+///////////////////////////////////////////////////////////////////////////////////////////////////
+void PlayerComponent::toggleMpvStatsOverlay()
+{
+  if (!m_mpv)
+    return;
+
+  m_mpvStatsOverlayActive = !m_mpvStatsOverlayActive;
+
+  if (m_mpvStatsOverlayActive)
+  {
+    // Enable OSD and configure appearance - small, bottom left, bright green
+    m_mpv->setProperty("osd-level", 1);
+    m_mpv->setProperty("osd-font-size", 14);
+    m_mpv->setProperty("osd-color", "#00FF00");  // Bright green
+    m_mpv->setProperty("osd-border-color", "#000000");
+    m_mpv->setProperty("osd-border-size", 1);
+    m_mpv->setProperty("osd-margin-x", 10);
+    m_mpv->setProperty("osd-margin-y", 10);
+    m_mpv->setProperty("osd-align-x", "left");
+    m_mpv->setProperty("osd-align-y", "bottom");
+
+    // Initial refresh and start timer
+    refreshMpvStatsOverlay();
+    m_mpvStatsTimer->start();
+
+    qInfo() << "mpv stats overlay enabled";
+  }
+  else
+  {
+    // Stop timer and disable OSD
+    m_mpvStatsTimer->stop();
+    m_mpv->command(QVariantList() << "show-text" << "" << "1");
+    m_mpv->setProperty("osd-level", 0);
+
+    qInfo() << "mpv stats overlay disabled";
+  }
+}
+
+///////////////////////////////////////////////////////////////////////////////////////////////////
+bool PlayerComponent::isMpvStatsOverlayActive() const
+{
+  return m_mpvStatsOverlayActive;
+}
+
+///////////////////////////////////////////////////////////////////////////////////////////////////
+void PlayerComponent::refreshMpvStatsOverlay()
+{
+  if (!m_mpv || !m_mpvStatsOverlayActive)
+    return;
+
+  // Build the OSD text from actual property values
+  QString gamma = m_mpv->getProperty("video-out-params/gamma").toString();
+  QString primaries = m_mpv->getProperty("video-out-params/primaries").toString();
+  QString inGamma = m_mpv->getProperty("video-params/gamma").toString();
+  QString width = m_mpv->getProperty("video-params/w").toString();
+  QString height = m_mpv->getProperty("video-params/h").toString();
+  double fpsVal = m_mpv->getProperty("container-fps").toDouble();
+  QString hwdec = m_mpv->getProperty("hwdec-current").toString();
+  int drops = m_mpv->getProperty("vo-drop-frame-count").toInt();
+  double cacheSpeedVal = m_mpv->getProperty("cache-speed").toDouble();
+  double cacheDurationVal = m_mpv->getProperty("demuxer-cache-duration").toDouble();
+  double avsyncVal = m_mpv->getProperty("avsync").toDouble();
+  double positionVal = m_mpv->getProperty("playback-time").toDouble();
+
+  // Determine HDR status
+  // - inGamma: what the source content is (video-params/gamma)
+  // - gamma: what mpv is outputting (video-out-params/gamma)
+  // - displayHdrEnabled: Windows compositor HDR mode (DXGI)
+  // - isFullScreen: whether we're in fullscreen mode
+  //
+  // Key insight: When in exclusive fullscreen with HDR passthrough,
+  // mpv bypasses the Windows compositor entirely. DXGI will report SDR
+  // because the compositor isn't in control - but mpv is sending HDR
+  // directly to the display. This is actually the BEST case for HDR.
+
+  bool windowsHdrMode = DisplayComponent::Get().isDisplayHdrEnabled();
+  bool isFullScreen = WindowManager::Get().isFullScreen();
+  bool contentIsHdr = (inGamma == "pq" || inGamma == "hlg");
+  bool outputIsHdr = (gamma == "pq" || gamma == "hlg");
+
+  QString hdrStatus;
+  if (outputIsHdr && isFullScreen && !windowsHdrMode)
+  {
+    // Best case: exclusive fullscreen HDR passthrough
+    // mpv has direct control, bypassing compositor
+    hdrStatus = "HDR PASSTHROUGH";
+  }
+  else if (outputIsHdr && windowsHdrMode)
+  {
+    // HDR through Windows compositor
+    hdrStatus = "HDR (compositor)";
+  }
+  else if (contentIsHdr && !outputIsHdr)
+  {
+    // HDR content being tone-mapped to SDR
+    hdrStatus = "Tone-mapping to SDR";
+  }
+  else if (!contentIsHdr && windowsHdrMode)
+  {
+    // SDR content with Windows HDR mode on
+    hdrStatus = "SDR (display HDR)";
+  }
+  else
+  {
+    hdrStatus = "SDR";
+  }
+
+  // Format cache speed to human readable
+  QString speedStr;
+  if (cacheSpeedVal > 1024*1024)
+    speedStr = QString::number(cacheSpeedVal / (1024*1024), 'f', 1) + " MB/s";
+  else if (cacheSpeedVal > 1024)
+    speedStr = QString::number(cacheSpeedVal / 1024, 'f', 0) + " KB/s";
+  else
+    speedStr = QString::number(cacheSpeedVal, 'f', 0) + " B/s";
+
+  // Format position as mm:ss
+  int posMinutes = static_cast<int>(positionVal) / 60;
+  int posSeconds = static_cast<int>(positionVal) % 60;
+
+  // Each stat on its own line with reduced precision
+  QStringList lines;
+  lines << QString("Status: %1").arg(hdrStatus);
+  lines << QString("Transfer: %1 -> %2").arg(inGamma, gamma);
+  lines << QString("Primaries: %1").arg(primaries);
+  lines << QString("Resolution: %1x%2 @ %3 fps").arg(width, height, QString::number(fpsVal, 'f', 2));
+  lines << QString("HW Decode: %1").arg(hwdec.isEmpty() ? "no" : hwdec);
+  lines << QString("Cache: %1s | %2").arg(QString::number(cacheDurationVal, 'f', 0), speedStr);
+  lines << QString("A/V Sync: %1ms | Drops: %2").arg(QString::number(avsyncVal * 1000, 'f', 0), QString::number(drops));
+  lines << QString("Position: %1:%2").arg(posMinutes, 2, 10, QChar('0')).arg(posSeconds, 2, 10, QChar('0'));
+
+  QString osdText = lines.join("\n");
+
+  // show-text with duration slightly longer than refresh interval
+  m_mpv->command(QVariantList() << "show-text" << osdText << "1500");
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////

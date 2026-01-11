@@ -138,7 +138,11 @@ public:
 
   virtual void setWindow(QQuickWindow* window);
 
-  QString videoInformation() const;
+  Q_INVOKABLE QString videoInformation() const;
+  Q_INVOKABLE bool isVideoPlaying() const;
+  Q_INVOKABLE bool isHdrActive() const;
+  Q_INVOKABLE void toggleMpvStatsOverlay();
+  Q_INVOKABLE bool isMpvStatsOverlayActive() const;
 
   static QStringList AudioCodecsAll() { return { "ac3", "dts", "eac3", "dts-hd", "truehd" }; };
   static QStringList AudioCodecsSPDIF() { return { "ac3", "dts" }; };
@@ -274,6 +278,11 @@ private:
   QVariantList m_queuedItems;
 
   AlbumArtProvider* m_albumArtProvider;
+  bool m_mpvStatsOverlayActive;
+  QTimer* m_mpvStatsTimer;
+
+private slots:
+  void refreshMpvStatsOverlay();
 };
 
 #endif // PLAYERCOMPONENT_H

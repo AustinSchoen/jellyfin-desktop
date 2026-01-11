@@ -345,6 +345,13 @@
         "default": false
       },
       {
+        "value": "hdr_passthrough",
+        "display_name": "HDR Passthrough",
+        "help": "Enable HDR passthrough to display HDR content in native HDR on your HDR monitor. Requires Windows HDR to be enabled in display settings. When enabled, the player will signal Windows to switch to HDR mode for HDR content.",
+        "default": false,
+        "platforms": [ "windows" ]
+      },
+      {
         "value": "force_transcode_hi10p",
         "display_name": "Force Transcode Hi10P",
         "default": false

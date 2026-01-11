@@ -76,6 +76,17 @@ void detectOpenGLLate()
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 void detectOpenGLEarly()
 {
+  // Configure surface format for HDR support on Windows
+  // Request 10-bit color depth for HDR passthrough
+  QSurfaceFormat format = QSurfaceFormat::defaultFormat();
+  format.setRedBufferSize(10);
+  format.setGreenBufferSize(10);
+  format.setBlueBufferSize(10);
+  format.setAlphaBufferSize(2);  // 10-10-10-2 format (RGB10A2)
+  format.setSwapBehavior(QSurfaceFormat::DoubleBuffer);
+  // Use sRGB linear for HDR content - allows proper HDR signal chain
+  format.setColorSpace(QColorSpace::SRgbLinear);
+  QSurfaceFormat::setDefaultFormat(format);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////

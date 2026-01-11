@@ -19,9 +19,6 @@ Window
 
   // Properties previously from KonvergoWindow
   property bool webDesktopMode: true
-  property bool showDebugLayer: false
-  property string debugInfo: ""
-  property string videoInfo: ""
   property string webUrl: ""
 
   signal reloadWebClient()
@@ -34,10 +31,6 @@ Window
 
   function toggleFullscreen() {
     visibility = (visibility === Window.FullScreen) ? Window.Windowed : Window.FullScreen
-  }
-
-  function toggleDebug() {
-    showDebugLayer = !showDebugLayer
   }
 
   function setFullScreen(enable) {
@@ -100,13 +93,6 @@ Window
     enabled: mainWindow.webDesktopMode
     shortcut: StandardKey.Quit
     onTriggered: mainWindow.close()
-  }
-
-  Action
-  {
-    shortcut: "Ctrl+Shift+D"
-    enabled: mainWindow.webDesktopMode
-    onTriggered: mainWindow.toggleDebug()
   }
 
   Action
@@ -339,63 +325,6 @@ Window
       {
         Qt.openUrlExternally(url)
       }
-    }
-  }
-
-
-  Rectangle
-  {
-    id: debug
-    color: "black"
-    z: 10
-    anchors.centerIn: parent
-    width: parent.width
-    height: parent.height
-    opacity: 0.7
-    visible: mainWindow.showDebugLayer
-
-    Text
-    {
-      id: debugLabel
-      width: (parent.width - 50) / 2
-      height: parent.height - 25
-      anchors.left: parent.left
-      anchors.leftMargin: 64
-      anchors.top: parent.top
-      anchors.topMargin: 54
-      anchors.bottomMargin: 54
-      color: "white"
-      font.pixelSize: Math.round(height / 65)
-      wrapMode: Text.WrapAnywhere
-
-      function windowDebug()
-      {
-        var dbg = mainWindow.debugInfo + "Window and web\n";
-        dbg += "  Window size: " + parent.width + "x" + parent.height + " - " + web.width + "x" + web.height + "\n";
-        dbg += "  DevicePixel ratio: " + Screen.devicePixelRatio + "\n";
-
-        return dbg;
-      }
-
-      text: windowDebug()
-    }
-
-    Text
-    {
-      id: videoLabel
-      width: (parent.width - 50) / 2
-      height: parent.height - 25
-      anchors.right: parent.right
-      anchors.left: debugLabel.right
-      anchors.rightMargin: 64
-      anchors.top: parent.top
-      anchors.topMargin: 54
-      anchors.bottomMargin: 54
-      color: "white"
-      font.pixelSize: Math.round(height / 65)
-      wrapMode: Text.WrapAnywhere
-
-      text: mainWindow.videoInfo
     }
   }
 

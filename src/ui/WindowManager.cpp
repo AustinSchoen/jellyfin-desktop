@@ -67,7 +67,7 @@ void WindowManager::initializeWindow(QQuickWindow* window)
   // Install event filter to track cursor enter/leave
   m_window->installEventFilter(this);
 
-  // Register host command for fullscreen toggle
+  // Register host commands
   InputComponent::Get().registerHostCommand("fullscreen", this, "toggleFullscreen");
 
   // Load and apply saved geometry

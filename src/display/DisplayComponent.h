@@ -45,6 +45,9 @@ public:
 
   QString debugInformation();
 
+  // Check if the display is currently in HDR mode (Windows only)
+  Q_INVOKABLE bool isDisplayHdrEnabled();
+
 private:
   explicit DisplayComponent(QObject *parent = nullptr);
   QString displayName(int display);

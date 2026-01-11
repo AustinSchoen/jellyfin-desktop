@@ -7,6 +7,12 @@
 #include <QDebug>
 #include <math.h>
 
+#ifdef Q_OS_WIN
+#include <dxgi1_6.h>
+#include <wrl/client.h>
+#pragma comment(lib, "dxgi.lib")
+#endif
+
 #ifdef Q_OS_MAC
 #include "osx/DisplayManagerOSX.h"
 #elif defined(TARGET_RPI)
@@ -449,5 +455,48 @@ void DisplayComponent::componentPostInitialize()
 #ifdef TARGET_RPI
   if (m_displayManager)
     InputComponent::Get().registerHostCommand("recreateRpiUI", m_displayManager, "resetRendering");
+#endif
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+bool DisplayComponent::isDisplayHdrEnabled()
+{
+#ifdef Q_OS_WIN
+  // Use DXGI to check if the display is in HDR mode
+  Microsoft::WRL::ComPtr<IDXGIFactory1> dxgiFactory;
+  if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&dxgiFactory))))
+    return false;
+
+  // Get the primary adapter
+  Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
+  if (FAILED(dxgiFactory->EnumAdapters1(0, &adapter)))
+    return false;
+
+  // Enumerate outputs to find the one containing our window
+  UINT outputIndex = 0;
+  Microsoft::WRL::ComPtr<IDXGIOutput> output;
+  while (adapter->EnumOutputs(outputIndex++, &output) != DXGI_ERROR_NOT_FOUND)
+  {
+    // Try to get IDXGIOutput6 for HDR info
+    Microsoft::WRL::ComPtr<IDXGIOutput6> output6;
+    if (SUCCEEDED(output->QueryInterface(IID_PPV_ARGS(&output6))))
+    {
+      DXGI_OUTPUT_DESC1 desc;
+      if (SUCCEEDED(output6->GetDesc1(&desc)))
+      {
+        // Check if the output supports HDR and is in HDR mode
+        // ColorSpace will be DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 for HDR10
+        if (desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)
+        {
+          return true;
+        }
+      }
+    }
+    output.Reset();
+  }
+  return false;
+#else
+  // HDR detection not implemented for this platform
+  return false;
 #endif
 }

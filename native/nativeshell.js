@@ -528,6 +528,54 @@ async function showSettingsModal() {
     jmpInfo.settingsDescriptionsUpdate.push(onSectionUpdate);
     jmpInfo.settingsUpdate.push(onSectionUpdate);
 
+    // Debug section with checkbox to toggle mpv stats overlay
+    {
+        const group = document.createElement("fieldset");
+        group.className = "editItemMetadataForm editMetadataForm dialog-content-centered";
+        group.style.border = 0;
+        group.style.outline = 0;
+        modalContents.appendChild(group);
+        const legend = document.createElement("legend");
+        const legendHeader = document.createElement("h2");
+        legendHeader.textContent = "Debug";
+        legend.appendChild(legendHeader);
+        const legendSubHeader = document.createElement("h4");
+        legendSubHeader.textContent = "Show playback debug information during video playback.";
+        legend.appendChild(legendSubHeader);
+        group.appendChild(legend);
+
+        const label = document.createElement("label");
+        label.className = "inputContainer";
+        label.style.marginBottom = "1.8em";
+        label.style.display = "block";
+
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.id = "mpvStatsCheckbox";
+        checkbox.checked = false;
+        checkbox.addEventListener("change", async (e) => {
+            if (window.api && window.api.input) {
+                window.api.input.executeActions(['host:toggleMpvStats']);
+            }
+        });
+        label.appendChild(checkbox);
+        label.appendChild(document.createTextNode(" Show HDR/Video Stats Overlay"));
+
+        const helpElement = document.createElement("div");
+        helpElement.className = "tooltip";
+        const helpIcon = document.createElement("span");
+        helpIcon.style.fontSize = "18px";
+        helpIcon.className = "material-icons help_outline";
+        helpElement.appendChild(helpIcon);
+        const tooltipElement = document.createElement("span");
+        tooltipElement.className = "tooltip-text";
+        tooltipElement.innerText = "Displays HDR status, resolution, framerate, and hardware decoding info using mpv's native OSD. Updates every second and renders correctly during HDR playback.";
+        helpElement.appendChild(tooltipElement);
+        label.appendChild(helpElement);
+
+        group.appendChild(label);
+    }
+
     if (jmpInfo.settings.main.userWebClient) {
         const group = document.createElement("fieldset");
         group.className = "editItemMetadataForm editMetadataForm dialog-content-centered";
