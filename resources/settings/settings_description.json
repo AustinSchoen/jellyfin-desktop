@@ -315,55 +315,122 @@
       {
         "value": "prefer_transcode_to_h265",
         "display_name": "Prefer Transcode to H.265",
+        "help": "When the server needs to transcode video, prefer H.265/HEVC as the output format. H.265 provides better quality at lower bitrates but requires more CPU/GPU power to decode.",
         "default": false
       },
       {
         "value": "allow_transcode_to_hevc",
         "display_name": "Allow Transcode to HEVC",
-        "help": "If set, it allows transcoding to \"HEVC\" in the video profile. The default is false.\n\nThis is mostly added as a workaround for Dolby Vision content direct playing when it shouldn't.",
+        "help": "Allows the server to transcode video to HEVC format. This is primarily a workaround for Dolby Vision content that attempts to direct play when the client cannot properly display it.",
         "default": false
       },
       {
         "value": "force_transcode_hevc",
         "display_name": "Force Transcode HEVC",
+        "help": "Always request the server to transcode HEVC/H.265 video instead of direct playing. Enable this if you experience playback issues with HEVC content, such as stuttering, artifacts, or crashes.",
         "default": false
       },
       {
         "value": "force_transcode_4k",
         "display_name": "Force Transcode 4K",
+        "help": "Always request the server to transcode 4K (2160p) video to a lower resolution. Enable this if your device struggles with 4K playback, or to reduce bandwidth usage on slower networks.",
         "default": false
       },
       {
         "value": "force_transcode_av1",
         "display_name": "Force Transcode AV1",
+        "help": "Always request the server to transcode AV1 video instead of direct playing. Enable this if your hardware doesn't support AV1 decoding or you experience issues with AV1 content.",
         "default": false
       },
       {
         "value": "force_transcode_hdr",
         "display_name": "Force Transcode HDR",
-        "help": "If set, HDR media support is dropped from the video profile. The default is false.",
+        "help": "Always request the server to transcode HDR content to SDR. Enable this if your display doesn't support HDR, or if HDR content appears washed out or too dark. This converts HDR to SDR on the server side.",
         "default": false
       },
       {
         "value": "hdr_passthrough",
         "display_name": "HDR Passthrough",
-        "help": "Enable HDR passthrough to display HDR content in native HDR on your HDR monitor. Requires Windows HDR to be enabled in display settings. When enabled, the player will signal Windows to switch to HDR mode for HDR content.",
+        "help": "Pass HDR video directly to your display without conversion. In fullscreen, the player takes exclusive control and signals your monitor to switch to HDR mode. You should see a brief screen flash when HDR activates. Works best with Windows HDR disabled (the player handles HDR switching automatically).",
         "default": false,
         "platforms": [ "windows" ]
       },
       {
         "value": "force_transcode_hi10p",
-        "display_name": "Force Transcode Hi10P",
+        "display_name": "Force Transcode 10-bit",
+        "help": "Always request the server to transcode 10-bit (Hi10P) video to 8-bit. Enable this if you see color banding, pink/green tints, or playback issues with 10-bit anime or high-quality video content.",
         "default": false
       },
       {
         "value": "force_transcode_dovi",
         "display_name": "Force Transcode Dolby Vision",
+        "help": "Always request the server to transcode Dolby Vision content. Dolby Vision is an advanced HDR format that requires specific hardware support. Enable this if Dolby Vision content appears with incorrect colors or doesn't play properly.",
         "default": true
       },
       {
         "value": "always_force_transcode",
         "display_name": "Always Force Transcode",
+        "help": "Force the server to transcode ALL video content regardless of format. Use this as a last resort if you experience widespread playback issues. This increases server load and may reduce video quality.",
+        "default": false
+      },
+      {
+        "value": "video_sharpening",
+        "display_name": "Video Sharpening",
+        "help": "Apply sharpening to enhance edge definition and detail. Useful for lower resolution content or when viewing on high-DPI displays. Higher values increase sharpness but may introduce artifacts.",
+        "default": "off",
+        "possible_values": [
+          [ "off", "Off" ],
+          [ "light", "Light (0.25)" ],
+          [ "medium", "Medium (0.5)" ],
+          [ "strong", "Strong (0.75)" ]
+        ]
+      },
+      {
+        "value": "video_denoising",
+        "display_name": "Film Grain Reduction",
+        "help": "Reduces intentional film grain that can look distracting on large monitors.\n\n- Off: No processing\n- Temporal Light/Medium/Heavy: hqdn3d filter - uses temporal (frame-to-frame) analysis, fast\n- NLMeans Light/Medium/Strong: Spatial analysis, better quality, more CPU\n- Film Grain (Recommended): Combines temporal + spatial filtering optimized for cinema grain\n- Film Grain Max: Aggressive film grain removal (may soften fine detail)\n\nFilm grain varies frame-to-frame, so temporal filtering is especially effective.",
+        "default": "filmgrain",
+        "possible_values": [
+          [ "off", "Off" ],
+          [ "temporal_light", "Temporal Light (Fast)" ],
+          [ "temporal_medium", "Temporal Medium (Fast)" ],
+          [ "temporal_heavy", "Temporal Heavy (Fast)" ],
+          [ "nlmeans_light", "NLMeans Light" ],
+          [ "nlmeans_medium", "NLMeans Medium" ],
+          [ "nlmeans_strong", "NLMeans Strong" ],
+          [ "filmgrain", "Film Grain (Recommended)" ],
+          [ "filmgrain_max", "Film Grain Max" ]
+        ]
+      },
+      {
+        "value": "video_upscaler",
+        "display_name": "Upscale Filter",
+        "help": "Algorithm used when upscaling video to your display resolution. Higher quality options use more GPU power.\n\n- Bilinear: Fast, basic quality\n- Spline: Good balance of quality and speed\n- Lanczos: High quality, sharper\n- EWA Lanczos: Best quality, may impact performance\n- EWA Lanczos Sharp: Sharpest, best for anime/cartoons",
+        "default": "bilinear",
+        "possible_values": [
+          [ "bilinear", "Bilinear (Fast)" ],
+          [ "spline36", "Spline36 (Balanced)" ],
+          [ "lanczos", "Lanczos (High Quality)" ],
+          [ "ewa_lanczos", "EWA Lanczos (Best)" ],
+          [ "ewa_lanczossharp", "EWA Lanczos Sharp" ]
+        ]
+      },
+      {
+        "value": "video_downscaler",
+        "display_name": "Downscale Filter",
+        "help": "Algorithm used when downscaling video. Mitchell is generally best for live action, Catmull-Rom for animation.",
+        "default": "bilinear",
+        "possible_values": [
+          [ "bilinear", "Bilinear (Fast)" ],
+          [ "mitchell", "Mitchell (Recommended)" ],
+          [ "catmull_rom", "Catmull-Rom (Animation)" ],
+          [ "lanczos", "Lanczos" ]
+        ]
+      },
+      {
+        "value": "video_deband",
+        "display_name": "Debanding",
+        "help": "Enable mpv's built-in debanding filter to reduce color banding in gradients and dark scenes. Uses GPU.",
         "default": false
       },
       {

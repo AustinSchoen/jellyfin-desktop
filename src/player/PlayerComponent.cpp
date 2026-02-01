@@ -2,6 +2,8 @@
 #include <QString>
 #include <Qt>
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QCoreApplication>
 #include <QGuiApplication>
 #include <QDebug>
@@ -32,6 +34,37 @@
 #include <bcm_host.h>
 #include <interface/vmcs_host/vcgencmd.h>
 #endif
+
+#include <QStandardPaths>
+#include <QDateTime>
+
+// Video processing dedicated log - writes to video_processing.log in app data directory
+static void videoLog(const QString& message)
+{
+  static QString logPath;
+  static bool initialized = false;
+
+  if (!initialized) {
+    QString dataPath = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    QDir().mkpath(dataPath);
+    logPath = dataPath + "/video_processing.log";
+
+    // Clear log on startup
+    QFile file(logPath);
+    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+      QTextStream stream(&file);
+      stream << "=== Video Processing Log Started: " << QDateTime::currentDateTime().toString() << " ===\n";
+      stream << "Log file: " << logPath << "\n\n";
+    }
+    initialized = true;
+  }
+
+  QFile file(logPath);
+  if (file.open(QIODevice::WriteOnly | QIODevice::Append)) {
+    QTextStream stream(&file);
+    stream << "[" << QDateTime::currentDateTime().toString("hh:mm:ss.zzz") << "] " << message << "\n";
+  }
+}
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 static void wakeup_cb(void *context)
@@ -95,14 +128,25 @@ bool PlayerComponent::componentInitialize()
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 void PlayerComponent::initializeMpv()
 {
+  // Guard against multiple initialization calls
+  static bool initialized = false;
+  if (initialized)
+  {
+    videoLog("initializeMpv() called but already initialized - skipping");
+    return;
+  }
+  initialized = true;
+  videoLog("initializeMpv() - first time initialization");
+
   if (!m_mpv)
     throw FatalException(tr("Failed to load mpv."));
 
   // MpvQt already called mpv_initialize(), so mpv is ready
   // Properties that needed to be set before init were set in MpvVideoItem constructor
 
-  mpv_request_log_messages(m_mpv->mpv(), "terminal-default");
-  m_mpv->setProperty("msg-level", "all=v");
+  mpv_request_log_messages(m_mpv->mpv(), "v");
+  // Enable verbose logging, especially for GPU/shader debugging
+  m_mpv->setProperty("msg-level", "all=v,vo/gpu=debug,vo/libmpv=debug");
 
   mpv_set_wakeup_callback(m_mpv->mpv(), wakeup_cb, this);
 
@@ -502,7 +546,12 @@ void PlayerComponent::handleMpvEvent(mpv_event *event)
   {
     case MPV_EVENT_START_FILE:
     {
+      videoLog("MPV_EVENT_START_FILE received - setting m_inPlayback=true");
       m_inPlayback = true;
+      // Apply video configuration when playback starts
+      // This ensures settings changed in the menu are applied
+      videoLog("Calling setVideoConfiguration from MPV_EVENT_START_FILE");
+      setVideoConfiguration();
       break;
     }
     case MPV_EVENT_END_FILE:
@@ -1413,10 +1462,40 @@ void PlayerComponent::updateVideoAspectSettings()
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
+// ============================================================================
+// UPDATE VIDEO CONFIGURATION
+// ============================================================================
+// Called when video settings change via the UI (connected to valuesUpdated signal).
+//
+// IMPORTANT: We only apply video configuration during active playback (m_inPlayback).
+// This prevents the black screen / display mode switching issue that occurs when
+// mpv properties are changed while the Windows compositor is managing the display.
+//
+// When HDR passthrough is enabled, changing mpv's colorspace properties can trigger
+// Windows to switch display modes, causing the entire window to go black briefly.
+// By deferring configuration changes until playback starts, we avoid this issue.
+//
+// Settings are applied:
+//   1. At app startup via initializeMpv()
+//   2. When a new file starts playing (MPV_EVENT_START_FILE)
+//   3. During active playback when settings change
+// ============================================================================
 void PlayerComponent::updateVideoConfiguration()
 {
-  setVideoConfiguration();
-  setOtherConfiguration();
+  videoLog(QString("updateVideoConfiguration() called - m_inPlayback: %1").arg(m_inPlayback ? "true" : "false"));
+
+  // Only apply full video configuration during active playback
+  // This prevents UI freezes/black screens when changing settings in the menu
+  if (m_inPlayback)
+  {
+    videoLog("Applying video configuration during playback");
+    setVideoConfiguration();
+    setOtherConfiguration();
+  }
+  else
+  {
+    videoLog("Deferring video configuration - no active playback");
+  }
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1424,6 +1503,10 @@ void PlayerComponent::setVideoConfiguration()
 {
   if (!m_mpv)
     return;
+
+  // Log with playback state for debugging
+  videoLog(QString("=== setVideoConfiguration() called === (m_inPlayback: %1)")
+           .arg(m_inPlayback ? "true" : "false"));
 
   QVariant syncMode = SettingsComponent::Get().value(SETTINGS_SECTION_VIDEO, "sync_mode");
   m_mpv->setProperty( "video-sync", syncMode);
@@ -1444,23 +1527,136 @@ void PlayerComponent::setVideoConfiguration()
   }
   m_mpv->setProperty( "hwdec", hwdecMode);
   m_mpv->setProperty( "hwdec-image-format", hwdecVTFormat);
+  videoLog(QString("Hardware decoding: %1 (mode: %2)").arg(hardwareDecodingMode, hwdecMode));
 
   QVariant deinterlace = SettingsComponent::Get().value(SETTINGS_SECTION_VIDEO, "deinterlace");
   m_mpv->setProperty( "deinterlace", deinterlace.toBool() ? "yes" : "no");
 
 #ifdef Q_OS_WIN
   // HDR passthrough configuration for Windows
-  // target-colorspace-hint tells Windows to enable HDR mode when playing HDR content
+  // IMPORTANT: Only set HDR properties during active playback!
+  // Setting these at startup (when m_inPlayback is false) can cause
+  // display mode switching issues and black screens in the UI.
   QVariant hdrPassthrough = SettingsComponent::Get().value(SETTINGS_SECTION_VIDEO, "hdr_passthrough");
-  if (hdrPassthrough.toBool())
+  if (hdrPassthrough.toBool() && m_inPlayback)
   {
+    // target-colorspace-hint tells Windows to enable HDR mode when playing HDR content
     m_mpv->setProperty("target-colorspace-hint", "yes");
     m_mpv->setProperty("target-prim", "auto");
     m_mpv->setProperty("target-trc", "auto");
     m_mpv->setProperty("hdr-compute-peak", "auto");
-    qInfo() << "HDR passthrough enabled";
+    videoLog("HDR passthrough: ENABLED (playback active)");
+  }
+  else if (hdrPassthrough.toBool())
+  {
+    videoLog("HDR passthrough: enabled but DEFERRED (not in playback)");
+  }
+  else
+  {
+    videoLog("HDR passthrough: disabled");
   }
 #endif
+
+  // Video upscaler - these work with libmpv
+  QString upscaler = SettingsComponent::Get().value(SETTINGS_SECTION_VIDEO, "video_upscaler").toString();
+  m_mpv->setProperty("scale", upscaler);
+  m_mpv->setProperty("cscale", upscaler);  // Chroma upscaler
+  videoLog(QString("Upscaler: %1 (scale + cscale)").arg(upscaler));
+
+  // Video downscaler
+  QString downscaler = SettingsComponent::Get().value(SETTINGS_SECTION_VIDEO, "video_downscaler").toString();
+  m_mpv->setProperty("dscale", downscaler);
+  videoLog(QString("Downscaler: %1").arg(downscaler));
+
+  // Debanding (mpv built-in)
+  bool deband = SettingsComponent::Get().value(SETTINGS_SECTION_VIDEO, "video_deband").toBool();
+  m_mpv->setProperty("deband", deband ? "yes" : "no");
+  if (deband)
+  {
+    // Configure debanding parameters for good quality
+    m_mpv->setProperty("deband-iterations", 4);
+    m_mpv->setProperty("deband-threshold", 48);
+    m_mpv->setProperty("deband-range", 16);
+    m_mpv->setProperty("deband-grain", 24);
+    videoLog("Debanding: ENABLED (iterations=4, threshold=48, range=16, grain=24)");
+  }
+  else
+  {
+    videoLog("Debanding: disabled");
+  }
+
+  // Video sharpening (mpv built-in - works with libmpv)
+  QString sharpening = SettingsComponent::Get().value(SETTINGS_SECTION_VIDEO, "video_sharpening").toString();
+  double sharpenValue = 0.0;
+  if (sharpening == "light")
+    sharpenValue = 0.25;
+  else if (sharpening == "medium")
+    sharpenValue = 0.5;
+  else if (sharpening == "strong")
+    sharpenValue = 0.75;
+  m_mpv->setProperty("sharpen", sharpenValue);
+  videoLog(QString("Sharpening: %1 (value: %2)").arg(sharpening).arg(sharpenValue));
+
+  // ============================================================================
+  // FILM GRAIN REDUCTION FILTERS
+  // ============================================================================
+  // These filters run via FFmpeg's lavfi (libavfilter) which works with libmpv.
+  // Unlike GLSL shaders (which require vo=gpu), lavfi filters process on CPU
+  // before the video reaches the GPU renderer.
+  //
+  // Film grain is intentionally added by filmmakers but can look distracting
+  // on large monitors viewed up close. Key insight: film grain varies
+  // frame-to-frame, so TEMPORAL filtering is especially effective.
+  //
+  // Available filters:
+  //   hqdn3d - High Quality DeNoise 3D
+  //     - Parameters: luma_spatial:chroma_spatial:luma_temporal:chroma_temporal
+  //     - Temporal params (3rd, 4th) are key for film grain - they detect
+  //       frame-to-frame variations that real image detail doesn't have
+  //     - Fast, low CPU usage
+  //
+  //   nlmeans - Non-Local Means
+  //     - Parameters: s=strength, p=patch size, r=research window
+  //     - Spatial analysis - finds similar patches and averages them
+  //     - Higher quality but more CPU intensive
+  //
+  //   Combined approach (filmgrain modes):
+  //     - First apply temporal filtering (hqdn3d with high temporal values)
+  //     - Then apply spatial filtering (nlmeans) for remaining grain
+  //     - This combo is very effective for cinema film grain
+  //
+  // Note: Filters are applied during playback only via mpv's "vf" property.
+  // ============================================================================
+  QString denoising = SettingsComponent::Get().value(SETTINGS_SECTION_VIDEO, "video_denoising").toString();
+  QString vfFilter = "";
+
+  // Temporal-only options (hqdn3d) - fast, good for film grain
+  // Format: luma_spatial:chroma_spatial:luma_temporal:chroma_temporal
+  // We emphasize temporal (3rd, 4th params) for film grain
+  if (denoising == "temporal_light")
+    vfFilter = "lavfi=[hqdn3d=1:1:4:4]";        // Light temporal, minimal spatial
+  else if (denoising == "temporal_medium")
+    vfFilter = "lavfi=[hqdn3d=2:2:8:8]";        // Medium temporal
+  else if (denoising == "temporal_heavy")
+    vfFilter = "lavfi=[hqdn3d=3:3:12:12]";      // Heavy temporal
+
+  // NLMeans spatial options - higher quality, more CPU
+  else if (denoising == "nlmeans_light")
+    vfFilter = "lavfi=[nlmeans=s=4:p=7:r=9]";
+  else if (denoising == "nlmeans_medium")
+    vfFilter = "lavfi=[nlmeans=s=8:p=7:r=12]";
+  else if (denoising == "nlmeans_strong")
+    vfFilter = "lavfi=[nlmeans=s=12:p=7:r=15]";
+
+  // Film grain combo: temporal first, then spatial
+  // This is the most effective approach for cinema film grain
+  else if (denoising == "filmgrain")
+    vfFilter = "lavfi=[hqdn3d=1:1:6:6,nlmeans=s=6:p=7:r=11]";   // Balanced combo
+  else if (denoising == "filmgrain_max")
+    vfFilter = "lavfi=[hqdn3d=2:2:10:10,nlmeans=s=12:p=7:r=15]"; // Aggressive combo
+
+  m_mpv->setProperty("vf", vfFilter);
+  videoLog(QString("Denoising: %1 | Filter: %2").arg(denoising, vfFilter.isEmpty() ? "none" : vfFilter));
 
 #ifndef TARGET_RPI
   double displayFps = DisplayComponent::Get().currentRefreshRate();
@@ -1499,13 +1695,32 @@ void PlayerComponent::setOtherConfiguration()
   }
 }
 
-///////////////////////////////////////////////////////////////////////////////////////////////////
+// ============================================================================
+// UPDATE CONFIGURATION (ALL SECTIONS)
+// ============================================================================
+// Called when the "Other" settings section changes (Manual MPV Configuration).
+// This function updates all configuration sections, but video configuration
+// is only applied during active playback to prevent display mode issues.
+// ============================================================================
 void PlayerComponent::updateConfiguration()
 {
+  videoLog(QString("updateConfiguration() called - m_inPlayback: %1").arg(m_inPlayback ? "true" : "false"));
+
+  // Audio and subtitle configuration can be applied anytime
   setAudioConfiguration();
-  setVideoConfiguration();
   setSubtitleConfiguration();
   setOtherConfiguration();
+
+  // Video configuration only during playback (see updateVideoConfiguration for details)
+  if (m_inPlayback)
+  {
+    videoLog("Applying video configuration in updateConfiguration()");
+    setVideoConfiguration();
+  }
+  else
+  {
+    videoLog("Skipping video configuration in updateConfiguration() - no active playback");
+  }
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -1805,6 +2020,20 @@ void PlayerComponent::refreshMpvStatsOverlay()
   int posMinutes = static_cast<int>(positionVal) / 60;
   int posSeconds = static_cast<int>(positionVal) % 60;
 
+  // Get scaler and filter info
+  QString upscaler = SettingsComponent::Get().value(SETTINGS_SECTION_VIDEO, "video_upscaler").toString();
+  QString downscaler = SettingsComponent::Get().value(SETTINGS_SECTION_VIDEO, "video_downscaler").toString();
+  bool deband = SettingsComponent::Get().value(SETTINGS_SECTION_VIDEO, "video_deband").toBool();
+  QString sharpening = SettingsComponent::Get().value(SETTINGS_SECTION_VIDEO, "video_sharpening").toString();
+  QString denoising = SettingsComponent::Get().value(SETTINGS_SECTION_VIDEO, "video_denoising").toString();
+
+  // Build filters string
+  QStringList activeFilters;
+  if (deband) activeFilters << "deband";
+  if (sharpening != "off" && !sharpening.isEmpty()) activeFilters << QString("sharpen:%1").arg(sharpening);
+  if (denoising != "off" && !denoising.isEmpty()) activeFilters << QString("denoise:%1").arg(denoising);
+  QString filtersStr = activeFilters.isEmpty() ? "none" : activeFilters.join(", ");
+
   // Each stat on its own line with reduced precision
   QStringList lines;
   lines << QString("Status: %1").arg(hdrStatus);
@@ -1812,6 +2041,8 @@ void PlayerComponent::refreshMpvStatsOverlay()
   lines << QString("Primaries: %1").arg(primaries);
   lines << QString("Resolution: %1x%2 @ %3 fps").arg(width, height, QString::number(fpsVal, 'f', 2));
   lines << QString("HW Decode: %1").arg(hwdec.isEmpty() ? "no" : hwdec);
+  lines << QString("Scale: %1 | %2").arg(upscaler, downscaler);
+  lines << QString("Filters: %1").arg(filtersStr);
   lines << QString("Cache: %1s | %2").arg(QString::number(cacheDurationVal, 'f', 0), speedStr);
   lines << QString("A/V Sync: %1ms | Drops: %2").arg(QString::number(avsyncVal * 1000, 'f', 0), QString::number(drops));
   lines << QString("Position: %1:%2").arg(posMinutes, 2, 10, QChar('0')).arg(posSeconds, 2, 10, QChar('0'));
