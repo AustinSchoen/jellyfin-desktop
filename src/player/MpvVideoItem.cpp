@@ -1,5 +1,6 @@
 #include "MpvVideoItem.h"
 #include "PlayerComponent.h"
+#include "settings/SettingsComponent.h"
 #include <MpvController>
 #include <QDebug>
 
@@ -9,6 +10,14 @@ MpvVideoItem::MpvVideoItem(QQuickItem *parent)
     qDebug() << "MpvVideoItem constructed";
     // Critical: Set vo=libmpv for Qt integration
     Q_EMIT setProperty("vo", "libmpv");
+
+#ifdef Q_OS_MAC
+    if (SettingsComponent::readPreinitValue(SETTINGS_SECTION_VIDEO, "hdr_passthrough").toBool())
+    {
+        qInfo() << "HDR passthrough enabled: using RGBA16F framebuffer format";
+        setUseHdrFormat(true);
+    }
+#endif
 
 #ifdef Q_OS_WIN32
     // Force desktop OpenGL and disable advanced features for compatibility with older GPUs

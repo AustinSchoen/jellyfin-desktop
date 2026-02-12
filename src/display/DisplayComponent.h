@@ -43,6 +43,8 @@ public:
 
   double currentRefreshRate();
 
+  Q_INVOKABLE bool isDisplayHdrEnabled();
+
   QString debugInformation();
 
 private:

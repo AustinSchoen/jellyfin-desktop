@@ -18,6 +18,10 @@
 #include "input/InputComponent.h"
 #include <MpvController>
 
+#ifdef Q_OS_MAC
+#include "utils/osx/OSXUtils.h"
+#endif
+
 #include <math.h>
 #include <string.h>
 #include <shared/Paths.h>
@@ -220,6 +224,21 @@ void PlayerComponent::initializeMpv()
 
   connect(this, &PlayerComponent::onMpvEvents, this, &PlayerComponent::handleMpvEvents, Qt::QueuedConnection);
   emit onMpvEvents();
+
+#ifdef Q_OS_MAC
+  if (SettingsComponent::Get().value(SETTINGS_SECTION_VIDEO, "hdr_passthrough").toBool())
+  {
+    if (m_window)
+    {
+      void* nsView = reinterpret_cast<void*>(m_window->winId());
+      OSXUtils::EnableEdrOnView(nsView);
+    }
+    else
+    {
+      qWarning() << "HDR passthrough: window not available for EDR enablement";
+    }
+  }
+#endif
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1440,6 +1459,16 @@ void PlayerComponent::setVideoConfiguration()
 
   QVariant deinterlace = SettingsComponent::Get().value(SETTINGS_SECTION_VIDEO, "deinterlace");
   m_mpv->setProperty( "deinterlace", deinterlace.toBool() ? "yes" : "no");
+
+#ifdef Q_OS_MAC
+  if (SettingsComponent::Get().value(SETTINGS_SECTION_VIDEO, "hdr_passthrough").toBool())
+  {
+    qInfo() << "HDR passthrough enabled (macOS EDR)";
+    m_mpv->setProperty("target-colorspace-hint", "yes");
+    m_mpv->setProperty("target-prim", "auto");
+    m_mpv->setProperty("target-trc", "auto");
+  }
+#endif
 
 #ifndef TARGET_RPI
   double displayFps = DisplayComponent::Get().currentRefreshRate();

@@ -10,6 +10,7 @@
 
 #include "QtHelper.h"
 #include "OpenGLDetect.h"
+#include "settings/SettingsComponent.h"
 
 #if defined(Q_OS_MAC)
 
@@ -23,8 +24,24 @@ void detectOpenGLEarly()
   format.setMajorVersion(3);
   format.setMinorVersion(2);
   format.setProfile(QSurfaceFormat::CoreProfile);
-  // Fix oversaturated colors on HDR displays
-  format.setColorSpace(QColorSpace::SRgb);
+
+  bool hdrPassthrough = SettingsComponent::readPreinitValue(SETTINGS_SECTION_VIDEO, "hdr_passthrough").toBool();
+
+  if (hdrPassthrough)
+  {
+    qInfo() << "HDR passthrough: requesting float16 surface format";
+    format.setColorSpace(QColorSpace::SRgbLinear);
+    format.setRedBufferSize(16);
+    format.setGreenBufferSize(16);
+    format.setBlueBufferSize(16);
+    format.setAlphaBufferSize(16);
+  }
+  else
+  {
+    // Fix oversaturated colors on HDR displays
+    format.setColorSpace(QColorSpace::SRgb);
+  }
+
   QSurfaceFormat::setDefaultFormat(format);
 }
 

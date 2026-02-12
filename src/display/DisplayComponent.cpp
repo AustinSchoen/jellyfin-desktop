@@ -9,6 +9,7 @@
 
 #ifdef Q_OS_MAC
 #include "osx/DisplayManagerOSX.h"
+#include "utils/osx/OSXUtils.h"
 #elif defined(TARGET_RPI)
 #include "rpi/DisplayManagerRPI.h"
 #elif defined(USE_X11XRANDR)
@@ -201,6 +202,16 @@ double DisplayComponent::currentRefreshRate()
   if (mode < 0)
     return 0;
   return m_displayManager->m_displays[currentDisplay]->m_videoModes[mode]->m_refreshRate;
+}
+
+//////////////////////////////////////////////////////////////////////////////////////////////////
+bool DisplayComponent::isDisplayHdrEnabled()
+{
+#ifdef Q_OS_MAC
+  return OSXUtils::IsDisplayHdrCapable();
+#else
+  return false;
+#endif
 }
 
 //////////////////////////////////////////////////////////////////////////////////////////////////

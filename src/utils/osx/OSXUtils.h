@@ -10,6 +10,9 @@ namespace OSXUtils
   OSStatus SendAppleEventToSystemProcess(AEEventID eventToSendID);
 
   void SetCursorVisible(bool visible);
+
+  bool IsDisplayHdrCapable();
+  bool EnableEdrOnView(void* nsViewPtr);
 };
 
 #endif /* OSXUTILS_H */
