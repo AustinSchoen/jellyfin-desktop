@@ -73,8 +73,15 @@ bool OSXUtils::EnableEdrOnView(void* nsViewPtr)
 
   NSView* view = (__bridge NSView*)nsViewPtr;
 
+  // Set the window's color space to extended linear sRGB for EDR output
+  if (view.window)
+  {
+    NSColorSpace* edrColorSpace = [NSColorSpace extendedSRGBColorSpace];
+    [view.window setColorSpace:edrColorSpace];
+    qInfo() << "EDR: set window color space to extendedSRGB";
+  }
+
   // Try NSOpenGLView path (native OpenGL)
-  // NSOpenGLView EDR API is deprecated but is the correct path when Qt uses native OpenGL
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
   if ([view isKindOfClass:[NSOpenGLView class]])
@@ -86,17 +93,34 @@ bool OSXUtils::EnableEdrOnView(void* nsViewPtr)
   }
 #pragma clang diagnostic pop
 
-  // Try CAMetalLayer path (ANGLE / Metal backend)
+  // Try setting wantsExtendedDynamicRangeContent on the view's layer.
+  // This property is available on CALayer (not just CAMetalLayer) and works
+  // with Qt 6's QNSView which uses a regular layer-backed NSView.
   CALayer* layer = [view layer];
-  if (layer && [layer isKindOfClass:[CAMetalLayer class]])
+  if (layer)
   {
-    CAMetalLayer* metalLayer = (CAMetalLayer*)layer;
-    metalLayer.wantsExtendedDynamicRangeContent = YES;
-    qInfo() << "EDR on Metal layer: enabled (CAMetalLayer)";
+    layer.wantsExtendedDynamicRangeContent = YES;
+    if ([layer isKindOfClass:[CAMetalLayer class]])
+      qInfo() << "EDR on layer: enabled (CAMetalLayer)";
+    else
+      qInfo() << "EDR on layer: enabled (CALayer," << [NSStringFromClass([layer class]) UTF8String] << ")";
     return true;
   }
 
-  // Walk subviews to find an OpenGL or Metal surface
+  // Ensure the view is layer-backed, then try again
+  if (![view wantsLayer])
+  {
+    [view setWantsLayer:YES];
+    layer = [view layer];
+    if (layer)
+    {
+      layer.wantsExtendedDynamicRangeContent = YES;
+      qInfo() << "EDR on layer: enabled (forced layer-backed," << [NSStringFromClass([layer class]) UTF8String] << ")";
+      return true;
+    }
+  }
+
+  // Walk subviews as last resort
   for (NSView* subview in [view subviews])
   {
 #pragma clang diagnostic push
@@ -111,15 +135,14 @@ bool OSXUtils::EnableEdrOnView(void* nsViewPtr)
 #pragma clang diagnostic pop
 
     CALayer* subLayer = [subview layer];
-    if (subLayer && [subLayer isKindOfClass:[CAMetalLayer class]])
+    if (subLayer)
     {
-      CAMetalLayer* metalLayer = (CAMetalLayer*)subLayer;
-      metalLayer.wantsExtendedDynamicRangeContent = YES;
-      qInfo() << "EDR on Metal layer: enabled (subview CAMetalLayer)";
+      subLayer.wantsExtendedDynamicRangeContent = YES;
+      qInfo() << "EDR on layer: enabled (subview," << [NSStringFromClass([subLayer class]) UTF8String] << ")";
       return true;
     }
   }
 
-  qWarning() << "EnableEdrOnView: no compatible OpenGL or Metal surface found";
+  qWarning() << "EnableEdrOnView: no layer found on view or subviews";
   return false;
 }

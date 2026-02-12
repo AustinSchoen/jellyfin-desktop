@@ -19,4 +19,4 @@ fi
 export DYLD_FRAMEWORK_PATH="${QTROOT}/lib"
 export QT_PLUGIN_PATH="${QTROOT}/plugins"
 export QML_IMPORT_PATH="${QTROOT}/qml"
-exec "${APP_PATH}/Contents/MacOS/Jellyfin Desktop" "${@}"
+exec "${APP_PATH}/Contents/MacOS/Jellyfin Desktop" ${@+"$@"}
