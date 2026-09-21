@@ -1,0 +1,67 @@
+diff --git a/src/mpvrenderer.cpp b/src/mpvrenderer.cpp
+index 46a6a00..3ffa5ab 100644
+--- a/src/mpvrenderer.cpp
++++ b/src/mpvrenderer.cpp
+@@ -37,9 +37,8 @@ MpvRenderer::MpvRenderer(MpvAbstractItem *new_obj)
+     m_mpvAItem->window()->setPersistentSceneGraph(true);
+ }
+ 
+-void MpvRenderer::render()
++void MpvRenderer::renderMpvToFbo(QOpenGLFramebufferObject *fbo)
+ {
+-    QOpenGLFramebufferObject *fbo = framebufferObject();
+     mpv_opengl_fbo mpfbo;
+     mpfbo.fbo = static_cast<int>(fbo->handle());
+     mpfbo.w = fbo->width();
+@@ -48,18 +47,17 @@ void MpvRenderer::render()
+ 
+     int flip_y{0};
+ 
+-    mpv_render_param params[] = {// Specify the default framebuffer (0) as target. This will
+-                                 // render onto the entire screen. If you want to show the video
+-                                 // in a smaller rectangle or apply fancy transformations, you'll
+-                                 // need to render into a separate FBO and draw it manually.
+-                                 {MPV_RENDER_PARAM_OPENGL_FBO, &mpfbo},
++    mpv_render_param params[] = {{MPV_RENDER_PARAM_OPENGL_FBO, &mpfbo},
+                                  {MPV_RENDER_PARAM_FLIP_Y, &flip_y},
+                                  {MPV_RENDER_PARAM_INVALID, nullptr}};
+-    // See render_gl.h on what OpenGL environment mpv expects, and
+-    // other API details.
+     mpv_render_context_render(m_mpvAItem->d_ptr->m_mpv_gl, params);
+ }
+ 
++void MpvRenderer::render()
++{
++    renderMpvToFbo(framebufferObject());
++}
++
+ QOpenGLFramebufferObject *MpvRenderer::createFramebufferObject(const QSize &size)
+ {
+     // init mpv_gl:
+diff --git a/src/mpvrenderer.h b/src/mpvrenderer.h
+index 49b291a..e429980 100644
+--- a/src/mpvrenderer.h
++++ b/src/mpvrenderer.h
+@@ -15,7 +15,7 @@ class MpvRenderer : public QQuickFramebufferObject::Renderer
+ {
+ public:
+     explicit MpvRenderer(MpvAbstractItem *new_obj);
+-    ~MpvRenderer() = default;
++    virtual ~MpvRenderer() = default;
+ 
+     MpvAbstractItem *m_mpvAItem{nullptr};
+ 
+@@ -23,7 +23,12 @@ public:
+     // This happens on the initial frame.
+     QOpenGLFramebufferObject *createFramebufferObject(const QSize &size) override;
+ 
+-    void render() override;
++    virtual void render() override;
++
++protected:
++    // Render mpv's output into the given FBO. Subclasses can call this
++    // to render into an intermediate FBO for post-processing.
++    void renderMpvToFbo(QOpenGLFramebufferObject *fbo);
+ };
+ 
+ #endif // MPVRENDERER_H

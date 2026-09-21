@@ -246,6 +246,7 @@ private:
   void reselectStream(const QVariant &streamSelection, MediaType target);
 
   MpvController* m_mpv = nullptr;
+  class MpvVideoItem* m_videoItem = nullptr;
 
   State m_state;
   bool m_paused;

@@ -1,7 +1,9 @@
 #include "MpvVideoItem.h"
 #include "PlayerComponent.h"
+#include "PostProcessingRenderer.h"
 #include <MpvController>
 #include <QDebug>
+#include <QMutexLocker>
 
 MpvVideoItem::MpvVideoItem(QQuickItem *parent)
     : MpvAbstractItem(parent)
@@ -15,6 +17,11 @@ MpvVideoItem::MpvVideoItem(QQuickItem *parent)
     Q_EMIT setProperty("gpu-api", "opengl");
     Q_EMIT setProperty("opengl-es", "no");
 #endif
+}
+
+QQuickFramebufferObject::Renderer *MpvVideoItem::createRenderer() const
+{
+    return new PostProcessingRenderer(const_cast<MpvVideoItem *>(this));
 }
 
 void MpvVideoItem::setPlayerComponent(PlayerComponent* player)
@@ -46,4 +53,18 @@ void MpvVideoItem::setPlayerComponent(PlayerComponent* player)
     } else {
         qDebug() << "MpvVideoItem not ready yet, waiting for ready() signal";
     }
+}
+
+void MpvVideoItem::setPostProcessShaders(const QStringList &shaders)
+{
+    QMutexLocker lock(&m_shaderMutex);
+    m_postProcessShaders = shaders;
+    // Trigger a re-render so the renderer picks up the new config
+    update();
+}
+
+QStringList MpvVideoItem::postProcessShaders() const
+{
+    QMutexLocker lock(&m_shaderMutex);
+    return m_postProcessShaders;
 }

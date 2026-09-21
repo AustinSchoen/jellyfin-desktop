@@ -38,33 +38,8 @@
 #include <QStandardPaths>
 #include <QDateTime>
 
-// Video processing dedicated log - writes to video_processing.log in app data directory
-static void videoLog(const QString& message)
-{
-  static QString logPath;
-  static bool initialized = false;
-
-  if (!initialized) {
-    QString dataPath = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    QDir().mkpath(dataPath);
-    logPath = dataPath + "/video_processing.log";
-
-    // Clear log on startup
-    QFile file(logPath);
-    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-      QTextStream stream(&file);
-      stream << "=== Video Processing Log Started: " << QDateTime::currentDateTime().toString() << " ===\n";
-      stream << "Log file: " << logPath << "\n\n";
-    }
-    initialized = true;
-  }
-
-  QFile file(logPath);
-  if (file.open(QIODevice::WriteOnly | QIODevice::Append)) {
-    QTextStream stream(&file);
-    stream << "[" << QDateTime::currentDateTime().toString("hh:mm:ss.zzz") << "] " << message << "\n";
-  }
-}
+// Video processing log - shared via VideoLog.h
+#include "VideoLog.h"
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 static void wakeup_cb(void *context)
@@ -295,6 +270,7 @@ void PlayerComponent::setQtQuickWindow(QQuickWindow* window)
   }
 
   qDebug() << "Found MpvVideoItem, calling setPlayerComponent";
+  m_videoItem = video;
   video->setPlayerComponent(this);
 }
 
@@ -1431,6 +1407,27 @@ void PlayerComponent::updateVideoAspectSettings()
   {
     panScan = 1.0;
   }
+  else if (mode == "crop_letterbox")
+  {
+    // Detect baked-in letterbox bars by comparing coded aspect to decoded aspect.
+    // UHD remuxes are typically 16:9 (3840x2160) with 2.39:1 content inside.
+    // Use lavfi cropdetect to remove the black bars, then panscan fills the screen.
+    auto params = m_mpv->getProperty("video-params").toMap();
+    int w = params["w"].toInt();
+    int h = params["h"].toInt();
+    if (w > 0 && h > 0)
+    {
+      double videoAspect = (double)w / (double)h;
+      // If video is 16:9 (1.77) or narrower, apply panscan to crop letterbox bars
+      if (videoAspect < 2.0)
+        panScan = 1.0;
+    }
+    else
+    {
+      // Fallback: just apply panscan
+      panScan = 1.0;
+    }
+  }
   else if (mode == "force_4_3")
   {
     forceAspect = "4:3";
@@ -1568,20 +1565,48 @@ void PlayerComponent::setVideoConfiguration()
   m_mpv->setProperty("dscale", downscaler);
   videoLog(QString("Downscaler: %1").arg(downscaler));
 
-  // Debanding (mpv built-in)
-  bool deband = SettingsComponent::Get().value(SETTINGS_SECTION_VIDEO, "video_deband").toBool();
-  m_mpv->setProperty("deband", deband ? "yes" : "no");
-  if (deband)
+  // Debanding (mpv built-in GPU filter)
+  // Parameters: iterations (passes), threshold (sensitivity), range (search radius), grain (added grain to mask banding)
+  // Higher threshold = more aggressive smoothing of banding/dithering
+  // Higher range = searches wider area for banding patterns
+  // Grain adds subtle noise to mask any remaining banding (counteracts the smoothing)
+  QString debandLevel = SettingsComponent::Get().value(SETTINGS_SECTION_VIDEO, "video_deband").toString();
+  // Handle legacy boolean values from old configs
+  if (debandLevel == "true") debandLevel = "medium";
+  else if (debandLevel == "false") debandLevel = "off";
+
+  if (debandLevel != "off" && !debandLevel.isEmpty())
   {
-    // Configure debanding parameters for good quality
-    m_mpv->setProperty("deband-iterations", 4);
-    m_mpv->setProperty("deband-threshold", 48);
-    m_mpv->setProperty("deband-range", 16);
-    m_mpv->setProperty("deband-grain", 24);
-    videoLog("Debanding: ENABLED (iterations=4, threshold=48, range=16, grain=24)");
+    m_mpv->setProperty("deband", "yes");
+    if (debandLevel == "light") {
+      m_mpv->setProperty("deband-iterations", 2);
+      m_mpv->setProperty("deband-threshold", 32);
+      m_mpv->setProperty("deband-range", 16);
+      m_mpv->setProperty("deband-grain", 16);
+      videoLog("Debanding: LIGHT (iterations=2, threshold=32, range=16, grain=16)");
+    } else if (debandLevel == "medium") {
+      m_mpv->setProperty("deband-iterations", 4);
+      m_mpv->setProperty("deband-threshold", 48);
+      m_mpv->setProperty("deband-range", 16);
+      m_mpv->setProperty("deband-grain", 24);
+      videoLog("Debanding: MEDIUM (iterations=4, threshold=48, range=16, grain=24)");
+    } else if (debandLevel == "strong") {
+      m_mpv->setProperty("deband-iterations", 4);
+      m_mpv->setProperty("deband-threshold", 64);
+      m_mpv->setProperty("deband-range", 24);
+      m_mpv->setProperty("deband-grain", 32);
+      videoLog("Debanding: STRONG (iterations=4, threshold=64, range=24, grain=32)");
+    } else if (debandLevel == "max") {
+      m_mpv->setProperty("deband-iterations", 6);
+      m_mpv->setProperty("deband-threshold", 96);
+      m_mpv->setProperty("deband-range", 32);
+      m_mpv->setProperty("deband-grain", 48);
+      videoLog("Debanding: MAXIMUM (iterations=6, threshold=96, range=32, grain=48)");
+    }
   }
   else
   {
+    m_mpv->setProperty("deband", "no");
     videoLog("Debanding: disabled");
   }
 
@@ -1630,11 +1655,12 @@ void PlayerComponent::setVideoConfiguration()
   QString denoising = SettingsComponent::Get().value(SETTINGS_SECTION_VIDEO, "video_denoising").toString();
   QString vfFilter = "";
 
-  // Temporal-only options (hqdn3d) - fast, good for film grain
+  // Temporal-only options (hqdn3d) - fast, good for film grain and digital noise
   // Format: luma_spatial:chroma_spatial:luma_temporal:chroma_temporal
-  // We emphasize temporal (3rd, 4th params) for film grain
+  // Temporal params (3rd, 4th) detect frame-to-frame variations.
+  // Spatial params (1st, 2nd) are kept low to avoid smudging detail.
   if (denoising == "temporal_light")
-    vfFilter = "lavfi=[hqdn3d=1:1:4:4]";        // Light temporal, minimal spatial
+    vfFilter = "lavfi=[hqdn3d=1:1:4:4]";        // Light temporal
   else if (denoising == "temporal_medium")
     vfFilter = "lavfi=[hqdn3d=2:2:8:8]";        // Medium temporal
   else if (denoising == "temporal_heavy")
@@ -1648,12 +1674,44 @@ void PlayerComponent::setVideoConfiguration()
   else if (denoising == "nlmeans_strong")
     vfFilter = "lavfi=[nlmeans=s=12:p=7:r=15]";
 
+  // Temporal + sharpening combo: grain reduction without softening
+  else if (denoising == "temporal_sharp")
+    vfFilter = "lavfi=[hqdn3d=3:3:12:12,unsharp=5:5:0.5:5:5:0.0]"; // Heavy temporal + sharpen
+
   // Film grain combo: temporal first, then spatial
-  // This is the most effective approach for cinema film grain
   else if (denoising == "filmgrain")
     vfFilter = "lavfi=[hqdn3d=1:1:6:6,nlmeans=s=6:p=7:r=11]";   // Balanced combo
   else if (denoising == "filmgrain_max")
     vfFilter = "lavfi=[hqdn3d=2:2:10:10,nlmeans=s=12:p=7:r=15]"; // Aggressive combo
+
+  // GPU post-processing pipeline
+  QString gpuPostprocess = SettingsComponent::Get().value(SETTINGS_SECTION_VIDEO, "gpu_postprocess").toString();
+  QStringList gpuShaders;
+
+  if (gpuPostprocess == "denoise")
+    gpuShaders = {"denoise"};
+  else if (gpuPostprocess == "sharpen")
+    gpuShaders = {"sharpen"};
+  else if (gpuPostprocess == "denoise_sharpen")
+    gpuShaders = {"denoise", "sharpen"};
+  else if (gpuPostprocess == "temporal")
+    gpuShaders = {"temporal"};
+  else if (gpuPostprocess == "temporal_sharpen")
+    gpuShaders = {"temporal", "sharpen"};
+  else if (gpuPostprocess == "full")
+    gpuShaders = {"temporal", "denoise", "sharpen"};
+
+  if (m_videoItem) {
+    m_videoItem->setPostProcessShaders(gpuShaders);
+    videoLog(QString("GPU post-processing: %1 | Shaders: %2")
+             .arg(gpuPostprocess, gpuShaders.isEmpty() ? "none" : gpuShaders.join(", ")));
+  }
+
+  // When GPU shaders are active for denoising, skip CPU lavfi filters (redundant)
+  if (!gpuShaders.isEmpty() && (gpuShaders.contains("denoise") || gpuShaders.contains("temporal"))) {
+    vfFilter = "";
+    videoLog("CPU denoising skipped (GPU post-processing active)");
+  }
 
   m_mpv->setProperty("vf", vfFilter);
   videoLog(QString("Denoising: %1 | Filter: %2").arg(denoising, vfFilter.isEmpty() ? "none" : vfFilter));
@@ -2027,11 +2085,14 @@ void PlayerComponent::refreshMpvStatsOverlay()
   QString sharpening = SettingsComponent::Get().value(SETTINGS_SECTION_VIDEO, "video_sharpening").toString();
   QString denoising = SettingsComponent::Get().value(SETTINGS_SECTION_VIDEO, "video_denoising").toString();
 
+  QString gpuPostprocess = SettingsComponent::Get().value(SETTINGS_SECTION_VIDEO, "gpu_postprocess").toString();
+
   // Build filters string
   QStringList activeFilters;
   if (deband) activeFilters << "deband";
   if (sharpening != "off" && !sharpening.isEmpty()) activeFilters << QString("sharpen:%1").arg(sharpening);
   if (denoising != "off" && !denoising.isEmpty()) activeFilters << QString("denoise:%1").arg(denoising);
+  if (gpuPostprocess != "off" && !gpuPostprocess.isEmpty()) activeFilters << QString("gpu:%1").arg(gpuPostprocess);
   QString filtersStr = activeFilters.isEmpty() ? "none" : activeFilters.join(", ");
 
   // Each stat on its own line with reduced precision

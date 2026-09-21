@@ -373,11 +373,89 @@ async function showSettingsModal() {
 
         .tooltip:hover .tooltip-text {
             visibility: visible;
+        }
+
+        .jmp-dropdown {
+            position: relative;
+            display: block;
+            width: 100%;
+        }
+
+        .jmp-dropdown-selected {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0.4em 0.8em;
+            background: rgba(255,255,255,0.05);
+            border: 1px solid rgba(255,255,255,0.15);
+            border-radius: 4px;
+            color: inherit;
+            cursor: pointer;
+            font-size: inherit;
+            min-height: 2.2em;
+            user-select: none;
+        }
+
+        .jmp-dropdown-selected:hover {
+            border-color: rgba(255,255,255,0.35);
+        }
+
+        .jmp-dropdown-selected::after {
+            content: '\\25BC';
+            font-size: 0.65em;
+            margin-left: 0.8em;
+            opacity: 0.6;
+        }
+
+        .jmp-dropdown.open .jmp-dropdown-selected::after {
+            content: '\\25B2';
+        }
+
+        .jmp-dropdown-list {
+            display: none;
+            position: absolute;
+            top: 100%;
+            left: 0;
+            right: 0;
+            max-height: 260px;
+            overflow-y: auto;
+            background: #1c1c1e;
+            border: 1px solid rgba(255,255,255,0.2);
+            border-top: none;
+            border-radius: 0 0 4px 4px;
+            z-index: 1000;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+        }
+
+        .jmp-dropdown.open .jmp-dropdown-list {
+            display: block;
+        }
+
+        .jmp-dropdown-item {
+            padding: 0.5em 0.8em;
+            cursor: pointer;
+            user-select: none;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .jmp-dropdown-item:hover {
+            background: rgba(255,255,255,0.1);
+        }
+
+        .jmp-dropdown-item.selected {
+            background: rgba(0,164,220,0.3);
         }`;
 
     var style = document.createElement('style')
     style.innerText = tooltipCSS
     document.head.appendChild(style)
+
+    // Close any open custom dropdown when clicking outside
+    document.addEventListener("click", () => {
+        document.querySelectorAll(".jmp-dropdown.open").forEach(d => d.classList.remove("open"));
+    });
 
     const modalContainer = document.createElement("div");
     modalContainer.className = "dialogContainer";
@@ -459,13 +537,21 @@ async function showSettingsModal() {
 
                 if (setting.options) {
                     const safeValues = {};
-                    const control = document.createElement("select");
-                    control.className = "emby-select-withcolor emby-select";
+                    const dropdown = document.createElement("div");
+                    dropdown.className = "jmp-dropdown";
+
+                    const selected = document.createElement("div");
+                    selected.className = "jmp-dropdown-selected";
+                    dropdown.appendChild(selected);
+
+                    const list = document.createElement("div");
+                    list.className = "jmp-dropdown-list";
+                    dropdown.appendChild(list);
+
+                    let currentValue = values[setting.key];
+
                     for (const option of setting.options) {
                         safeValues[String(option.value)] = option.value;
-                        const opt = document.createElement("option");
-                        opt.value = option.value;
-                        opt.selected = option.value == values[setting.key];
                         let optionName = option.title;
                         const swTest = `${section}.${setting.key}.`;
                         const swTest2 = `${section}.`;
@@ -474,18 +560,45 @@ async function showSettingsModal() {
                         } else if (optionName.startsWith(swTest2)) {
                             optionName = optionName.substring(swTest2.length);
                         }
-                        opt.appendChild(document.createTextNode(optionName));
-                        control.appendChild(opt);
+
+                        if (option.value == currentValue) {
+                            selected.textContent = optionName;
+                        }
+
+                        const item = document.createElement("div");
+                        item.className = "jmp-dropdown-item" + (option.value == currentValue ? " selected" : "");
+                        item.textContent = optionName;
+                        item.dataset.value = option.value;
+                        item.addEventListener("click", (e) => {
+                            e.stopPropagation();
+                            jmpInfo.settings[section][setting.key] = safeValues[item.dataset.value];
+                            selected.textContent = item.textContent;
+                            list.querySelectorAll(".jmp-dropdown-item").forEach(i => i.classList.remove("selected"));
+                            item.classList.add("selected");
+                            dropdown.classList.remove("open");
+                        });
+                        list.appendChild(item);
                     }
-                    control.addEventListener("change", async (e) => {
-                        jmpInfo.settings[section][setting.key] = safeValues[e.target.value];
+
+                    if (!selected.textContent) {
+                        selected.textContent = String(currentValue);
+                    }
+
+                    selected.addEventListener("click", (e) => {
+                        e.stopPropagation();
+                        // Close any other open dropdowns first
+                        document.querySelectorAll(".jmp-dropdown.open").forEach(d => {
+                            if (d !== dropdown) d.classList.remove("open");
+                        });
+                        dropdown.classList.toggle("open");
                     });
+
                     const labelText = document.createElement('label');
                     labelText.className = "inputLabel";
                     labelText.textContent = (setting.displayName ? setting.displayName : setting.key) + ": ";
                     label.appendChild(labelText);
                     if (helpElement) label.appendChild(helpElement);
-                    label.appendChild(control);
+                    label.appendChild(dropdown);
                 } else if (setting.inputType === "textarea") {
                     const control = document.createElement("textarea");
                     control.className = "emby-select-withcolor emby-select";

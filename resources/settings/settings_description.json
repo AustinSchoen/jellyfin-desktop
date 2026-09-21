@@ -387,18 +387,19 @@
       },
       {
         "value": "video_denoising",
-        "display_name": "Film Grain Reduction",
-        "help": "Reduces intentional film grain that can look distracting on large monitors.\n\n- Off: No processing\n- Temporal Light/Medium/Heavy: hqdn3d filter - uses temporal (frame-to-frame) analysis, fast\n- NLMeans Light/Medium/Strong: Spatial analysis, better quality, more CPU\n- Film Grain (Recommended): Combines temporal + spatial filtering optimized for cinema grain\n- Film Grain Max: Aggressive film grain removal (may soften fine detail)\n\nFilm grain varies frame-to-frame, so temporal filtering is especially effective.",
-        "default": "filmgrain",
+        "display_name": "Noise Reduction",
+        "help": "Reduces visual noise from film grain or digital camera sensors using CPU-based temporal filtering.\n\n- Temporal filters (hqdn3d): Compare frames over time. Noise changes every frame, real detail doesn't. Fast, preserves detail well.\n- NLMeans: Spatial analysis (single frame). More CPU intensive, can soften detail.\n- Film Grain presets: Combines temporal + spatial. Good for actual cinema film grain.",
+        "default": "off",
         "possible_values": [
           [ "off", "Off" ],
           [ "temporal_light", "Temporal Light (Fast)" ],
           [ "temporal_medium", "Temporal Medium (Fast)" ],
           [ "temporal_heavy", "Temporal Heavy (Fast)" ],
+          [ "temporal_sharp", "Temporal + Sharpen (Fast)" ],
           [ "nlmeans_light", "NLMeans Light" ],
           [ "nlmeans_medium", "NLMeans Medium" ],
           [ "nlmeans_strong", "NLMeans Strong" ],
-          [ "filmgrain", "Film Grain (Recommended)" ],
+          [ "filmgrain", "Film Grain Combo" ],
           [ "filmgrain_max", "Film Grain Max" ]
         ]
       },
@@ -430,8 +431,30 @@
       {
         "value": "video_deband",
         "display_name": "Debanding",
-        "help": "Enable mpv's built-in debanding filter to reduce color banding in gradients and dark scenes. Uses GPU.",
-        "default": false
+        "help": "Reduces color banding and temporal dithering artifacts (crawling/buzzing pixels in gradients and dark scenes). Uses mpv's GPU debanding filter.\n\n- Light: Subtle correction for minor banding\n- Medium: Good balance for most content\n- Strong: Aggressive debanding for heavy banding/dithering artifacts\n- Maximum: Very aggressive, may soften fine detail but eliminates most visible banding and dithering noise",
+        "default": "off",
+        "possible_values": [
+          [ "off", "Off" ],
+          [ "light", "Light" ],
+          [ "medium", "Medium" ],
+          [ "strong", "Strong" ],
+          [ "max", "Maximum" ]
+        ]
+      },
+      {
+        "value": "gpu_postprocess",
+        "display_name": "GPU Video Processing",
+        "help": "GPU-accelerated post-processing using OpenGL shaders. Runs on your graphics card with minimal overhead (<2ms per frame).\n\n- Temporal Denoise: Compares consecutive frames to remove noise/grain that varies frame-to-frame. Most effective for encoder dithering and film grain.\n- Bilateral Denoise: Spatial edge-aware blur that reduces noise while preserving edges.\n- CAS Sharpen: Contrast Adaptive Sharpening to restore detail after denoising.\n- Full Pipeline: Temporal + Bilateral + Sharpen in sequence.\n\nNote: When GPU processing is active, CPU noise reduction filters are skipped (redundant).",
+        "default": "off",
+        "possible_values": [
+          [ "off", "Off" ],
+          [ "denoise", "GPU Denoise (Bilateral)" ],
+          [ "sharpen", "GPU Sharpen (CAS)" ],
+          [ "denoise_sharpen", "GPU Denoise + Sharpen" ],
+          [ "temporal", "GPU Temporal Denoise" ],
+          [ "temporal_sharpen", "GPU Temporal + Sharpen" ],
+          [ "full", "GPU Full Pipeline" ]
+        ]
       },
       {
         "value": "sync_mode",
@@ -504,6 +527,7 @@
           [ "custom", "Default" ],
           [ "normal", "Normal" ],
           [ "zoom", "Zoom" ],
+          [ "crop_letterbox", "Crop Letterbox" ],
           [ "force_4_3", "Force 4:3" ],
           [ "force_16_9", "Force 16:9" ],
           [ "force_16_9_if_4_3", "Force 16:9 if 4:3" ],
